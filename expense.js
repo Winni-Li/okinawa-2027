@@ -68,7 +68,8 @@
     participants: MEMBERS.slice(),
     code: localStorage.getItem(LS_CODE) || "",
     lastSync: null,
-    syncing: false
+    syncing: false,
+    pending: 0
   };
 
   /* ---------- 畫面骨架 ---------- */
@@ -213,7 +214,7 @@
       setStatus("本機試用模式", "warn");
       return Promise.resolve();
     }
-    if (state.syncing && !manual) return Promise.resolve();
+    if ((state.syncing || state.pending > 0) && !manual) return Promise.resolve();
     state.syncing = true;
     return apiGet().then(function (d) {
       state.syncing = false;
@@ -231,27 +232,49 @@
   }
 
   function saveItem(item) {
-    if (!API) {
-      var i = state.items.findIndex(function (x) { return x.id === item.id; });
-      if (i >= 0) state.items[i] = item; else state.items.push(item);
-      localSave(); render(); return Promise.resolve();
-    }
-    setStatus("儲存中…", "warn");
-    return apiPost({ action: state.editingId ? "update" : "add", item: item })
+    // 樂觀更新：先立刻顯示在畫面上，背景再同步到試算表，不用等
+    var idx = state.items.findIndex(function (x) { return x.id === item.id; });
+    var backup = idx >= 0 ? state.items[idx] : null;
+    if (idx >= 0) state.items[idx] = item; else state.items.push(item);
+    render();
+    if (!API) { localSave(); return Promise.resolve(); }
+    state.pending++;
+    setStatus("同步中…", "warn");
+    return apiPost({ action: backup ? "update" : "add", item: item })
       .then(function (d) {
         if (!d || !d.ok) throw new Error((d && d.error) || "儲存失敗");
+        state.pending--;
+        setStatus("已同步", "ok");
         return refresh(true);
+      })
+      .catch(function (err) {
+        state.pending--;
+        // 同步失敗就還原畫面，避免以為存好了
+        if (backup) state.items[idx] = backup;
+        else state.items = state.items.filter(function (x) { return x.id !== item.id; });
+        render();
+        setStatus("同步失敗", "err");
+        throw err;
       });
   }
   function deleteItem(id) {
-    if (!API) {
-      state.items = state.items.filter(function (x) { return x.id !== id; });
-      localSave(); render(); return Promise.resolve();
-    }
-    setStatus("刪除中…", "warn");
+    var backup = state.items.slice();
+    state.items = state.items.filter(function (x) { return x.id !== id; });
+    render();
+    if (!API) { localSave(); return Promise.resolve(); }
+    state.pending++;
+    setStatus("同步中…", "warn");
     return apiPost({ action: "delete", id: id }).then(function (d) {
       if (!d || !d.ok) throw new Error((d && d.error) || "刪除失敗");
+      state.pending--;
+      setStatus("已同步", "ok");
       return refresh(true);
+    }).catch(function (err) {
+      state.pending--;
+      state.items = backup;
+      render();
+      setStatus("同步失敗", "err");
+      throw err;
     });
   }
 
@@ -385,12 +408,10 @@
       createdAt: old ? old.createdAt : new Date().toISOString()
     };
     if (!item.title || !(item.amount > 0)) { alert("項目和金額要填好喔"); return; }
-    els.fSubmit.disabled = true;
-    saveItem(item).then(function () {
-      els.form.hidden = true;
-    }).catch(function (err) {
-      alert("儲存失敗：" + err.message + "\n檢查試算表網址是否正確");
-    }).then(function () { els.fSubmit.disabled = false; });
+    els.form.hidden = true;
+    saveItem(item).catch(function (err) {
+      alert("同步失敗，這筆沒有存進試算表：" + err.message);
+    });
   });
 
   els.fPayer.addEventListener("change", function () {
