@@ -337,8 +337,8 @@
           (it.currency === "JPY" ? '<div class="twd">≈ NT$' + fmt(toTwd(it)) + "</div>" : "") +
           "</div>" +
           '<div class="ops">' +
-          '<button type="button" data-edit="' + esc(it.id) + '">改</button>' +
-          '<button type="button" data-del="' + esc(it.id) + '">刪</button></div></div>';
+          '<button type="button" data-edit="' + esc(it.id) + '" title="修改" aria-label="修改"><svg viewBox="0 0 24 24" fill="none" stroke="#3E3A39" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg></button>' +
+          '<button type="button" data-del="' + esc(it.id) + '" title="刪除" aria-label="刪除"><svg viewBox="0 0 24 24" fill="none" stroke="#3E3A39" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 11v6M14 11v6"/></svg></button></div></div>';
       });
       els.list.innerHTML = '<ul class="exp-list">' + html + "</ul>";
     }

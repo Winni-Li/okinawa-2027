@@ -87,3 +87,14 @@
 /* 刪除復原提示 */
 .exp-undo{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;z-index:70;border:var(--line);border-radius:999px;background:var(--ink);color:#fff;padding:10px 18px;font-size:15px;display:flex;gap:14px;align-items:center;box-shadow:4px 4px 0 rgba(0,0,0,.25)}
 .exp-undo button{border:none;background:none;color:var(--yellow);font-size:16px;cursor:pointer;padding:4px 2px}
+
+/* 改/刪改用 icon，項目高度收回來 */
+.exp-item .ops{flex:0 0 auto;margin-top:0}
+.exp-item .ops button{width:40px;min-width:40px;height:40px;min-height:40px;padding:0;display:grid;place-items:center}
+.exp-item .ops button svg{width:19px;height:19px}
+@media (max-width:640px){
+  .exp-item{flex-wrap:nowrap;padding:10px 12px}
+  .exp-item .main{flex:1 1 auto;min-width:0}
+  .exp-item .ops{flex:0 0 auto;justify-content:flex-end;margin-top:0}
+  .exp-item .ops button{min-width:40px;min-height:40px}
+}
