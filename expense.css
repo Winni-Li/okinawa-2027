@@ -59,3 +59,6 @@
 .exp-chip .cat-star{margin-left:6px;font-size:15px}
 .exp-chip .cat-star.on{color:#e6a817}
 .exp-voice-listening{background:var(--coral) !important}
+/* 頂端大分類釘選 */
+.nav-links a .nav-star{margin-left:4px;font-size:13px;opacity:.55}
+.nav-links a .nav-star.on{opacity:1;color:#e6a817}

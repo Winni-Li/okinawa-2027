@@ -127,14 +127,9 @@
   }).join("");
 
   function renderChips() {
-    var catsSorted = CATS.slice().sort(function (a, b) {
-      return (isFav(a) ? 0 : 1) - (isFav(b) ? 0 : 1);
-    });
-    els.fCats.innerHTML = catsSorted.map(function (c) {
+    els.fCats.innerHTML = CATS.map(function (c) {
       return '<button type="button" class="exp-chip cat" data-cat="' + esc(c) +
-        '" aria-pressed="' + (state.cat === c) + '">' + esc(c) +
-        '<span class="cat-star' + (isFav(c) ? ' on' : '') + '" data-catfav="' + esc(c) +
-        '" title="釘選分類">' + (isFav(c) ? '★' : '☆') + "</span></button>";
+        '" aria-pressed="' + (state.cat === c) + '">' + esc(c) + "</button>";
     }).join("");
     els.fParts.innerHTML = MEMBERS.map(function (m) {
       var on = state.participants.indexOf(m) >= 0;
@@ -143,8 +138,6 @@
     }).join("");
   }
   els.fCats.addEventListener("click", function (e) {
-    var star = e.target.closest("[data-catfav]");
-    if (star) { toggleFav(star.dataset.catfav); renderChips(); return; }
     var b = e.target.closest("[data-cat]"); if (!b) return;
     state.cat = b.dataset.cat; renderChips();
   });
@@ -475,35 +468,52 @@
   function chineseNumber(str) {
     var digits = { "零":0,"一":1,"二":2,"兩":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9 };
     var units = { "十":10,"百":100,"千":1000,"萬":10000 };
-    var total = 0, section = 0, num = 0, has = false;
+    var total = 0, section = 0, num = 0, has = false, lastUnit = 0, zeroAfterUnit = false;
     for (var i = 0; i < str.length; i++) {
       var ch = str[i];
-      if (ch in digits) { num = digits[ch]; has = true; }
+      if (ch in digits) {
+        if (ch === "零" && lastUnit) zeroAfterUnit = true;
+        num = digits[ch]; has = true;
+      }
       else if (ch in units) {
         var u = units[ch];
         if (u === 10000) { section = (section + num) * u; total += section; section = 0; }
         else { section += (num || 1) * u; }
-        num = 0; has = true;
+        num = 0; has = true; lastUnit = u; zeroAfterUnit = false;
       }
     }
+    // 口語省略：一千二=1200、一萬二=12000、三百五=350；有一千零二這種零就不縮放
+    if (num > 0 && lastUnit > 10 && !zeroAfterUnit) num = num * (lastUnit / 10);
     return has ? total + section + num : 0;
   }
   function parseVoice(text) {
     var t = text.replace(/,/g, "").trim();
     var currency = /台幣|臺幣|NT\$?|元台/.test(t) ? "TWD" : "JPY";
     var amount = 0, amountText = "";
-    var m = t.match(/(\d+(?:\.\d+)?)/);
-    if (m) { amount = Number(m[1]); amountText = m[0]; }
-    else {
-      var cm = t.match(/[零一二兩三四五六七八九十百千萬]+/);
-      if (cm) { amount = chineseNumber(cm[0]); amountText = cm[0]; }
+    // 金額候選：優先選後面接幣別的，其次選最大的，避免「三人午餐一千二」抓到三
+    var candidates = [], mm;
+    var digitRe = /\d+(?:\.\d+)?/g;
+    while ((mm = digitRe.exec(t)) !== null) {
+      candidates.push({ text: mm[0], value: Number(mm[0]),
+        nearCurrency: /^(日圓|日元|円|台幣|臺幣|塊|元)/.test(t.slice(mm.index + mm[0].length)) });
     }
+    if (!candidates.length) {
+      var cnRe = /[零一二兩三四五六七八九十百千萬]+/g;
+      while ((mm = cnRe.exec(t)) !== null) {
+        candidates.push({ text: mm[0], value: chineseNumber(mm[0]),
+          nearCurrency: /^(日圓|日元|円|台幣|臺幣|塊|元)/.test(t.slice(mm.index + mm[0].length)) });
+      }
+    }
+    candidates.sort(function (a, b) {
+      return (b.nearCurrency - a.nearCurrency) || (b.value - a.value);
+    });
+    if (candidates.length) { amount = candidates[0].value; amountText = candidates[0].text; }
     var catMap = [
-      ["餐飲", /餐|吃|飯|麵|咖啡|飲料|早餐|午餐|晚餐|拉麵|壽司|燒肉|冰/],
-      ["交通", /車|油|停車|高速|單軌|計程車|巴士|ETC|過路/],
       ["住宿", /飯店|住宿|旅館|民宿|房費/],
-      ["門票", /門票|票|水族館|入場|參觀/],
       ["伴手禮", /伴手禮|禮物|送人|土產/],
+      ["門票", /門票|票|水族館|入場|參觀/],
+      ["交通", /車|油|停車|高速|單軌|計程車|巴士|ETC|過路/],
+      ["餐飲", /餐|吃|飯|麵|咖啡|飲料|早餐|午餐|晚餐|拉麵|壽司|燒肉|冰/],
       ["購物", /買|購物|藥妝|衣服|鞋|包|超市|便利商店/]
     ];
     var cat = "其他";
@@ -514,11 +524,17 @@
     MEMBERS.forEach(function (name) {
       if (t.indexOf(name + "付") >= 0 || t.indexOf(name + "刷") >= 0) payer = name;
     });
-    var title = t
-      .replace(amountText, "")
+    var title = t.replace(amountText, "");
+    // 先拿掉「昆付的／媽媽刷的」，再清幣別和付款字眼，順序反了名字會留在標題裡
+    MEMBERS.forEach(function (name) {
+      title = title
+        .replace(name + name + "付的", "").replace(name + name + "刷的", "")
+        .replace(name + "付的", "").replace(name + "刷的", "")
+        .replace(name + "付", "").replace(name + "刷", "");
+    });
+    title = title
       .replace(/日圓|日元|円|台幣|臺幣|NT\$?|塊錢|塊|元/g, "")
       .replace(/付的|付款|刷卡/g, "");
-    MEMBERS.forEach(function (name) { title = title.replace(name + "付", "").replace(name + "刷", ""); });
     title = title.replace(/\s+/g, " ").trim();
     return { title: title || cat, amount: amount, currency: currency, category: cat, payer: payer };
   }
@@ -577,4 +593,48 @@
       if (!document.hidden) refresh(false);
     });
   }
+})();
+
+/* 頂端大分類釘選：星號點下去，該分類排到選單最前面（存在自己手機） */
+(function () {
+  var box = document.getElementById("navLinks");
+  if (!box) return;
+  var KEY = "oki2027:nav-pins";
+  function getPins() {
+    try { return JSON.parse(localStorage.getItem(KEY) || "[]"); }
+    catch (e) { return []; }
+  }
+  var links = Array.prototype.slice.call(box.querySelectorAll("a[href^='#']"));
+  links.forEach(function (a, i) {
+    a.dataset.order = i;
+    var star = document.createElement("span");
+    star.className = "nav-star";
+    star.title = "釘選到最前面";
+    a.appendChild(star);
+    star.addEventListener("click", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      var id = a.getAttribute("href");
+      var pins = getPins(), idx = pins.indexOf(id);
+      if (idx >= 0) pins.splice(idx, 1); else pins.push(id);
+      localStorage.setItem(KEY, JSON.stringify(pins));
+      render();
+    });
+  });
+  function render() {
+    var pins = getPins();
+    links.slice().sort(function (a, b) {
+      var pa = pins.indexOf(a.getAttribute("href")) >= 0 ? 0 : 1;
+      var pb = pins.indexOf(b.getAttribute("href")) >= 0 ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return Number(a.dataset.order) - Number(b.dataset.order);
+    }).forEach(function (a) {
+      var on = pins.indexOf(a.getAttribute("href")) >= 0;
+      var star = a.querySelector(".nav-star");
+      star.textContent = on ? "★" : "☆";
+      star.classList.toggle("on", on);
+      box.appendChild(a);
+    });
+  }
+  render();
 })();
