@@ -98,3 +98,6 @@
   .exp-item .ops{flex:0 0 auto;justify-content:flex-end;margin-top:0}
   .exp-item .ops button{min-width:40px;min-height:40px}
 }
+
+/* 先隱藏動態效果按鈕（想恢復時刪掉這行） */
+.motion-btn{display:none !important}
