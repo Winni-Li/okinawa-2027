@@ -419,11 +419,34 @@
     }
     if (del) {
       var it2 = state.items.find(function (x) { return x.id === del.dataset.del; });
-      if (it2 && confirm("刪除「" + it2.title + "」這筆嗎？全家都會同步消失喔")) {
+      if (it2) {
         deleteItem(it2.id).catch(function (err) { alert("刪除失敗：" + err.message); });
+        showUndo(it2);
       }
     }
   });
+
+
+  /* 刪除後 6 秒內可復原（取代確認提示） */
+  var undoTimer = null;
+  function showUndo(item) {
+    var old = document.querySelector(".exp-undo");
+    if (old) old.remove();
+    var bar = document.createElement("div");
+    bar.className = "exp-undo";
+    bar.innerHTML = "<span>已刪除「" + esc(item.title) + "」</span>";
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "復原";
+    btn.addEventListener("click", function () {
+      bar.remove();
+      saveItem(item).catch(function (err) { alert("復原失敗：" + err.message); });
+    });
+    bar.appendChild(btn);
+    document.body.appendChild(bar);
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(function () { bar.remove(); }, 6000);
+  }
 
   /* ---------- 密碼 / 重新整理 / 匯出 ---------- */
   var codeInput = $("#expCode");
