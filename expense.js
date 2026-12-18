@@ -12,7 +12,7 @@
   var LS_CODE = "oki2027:trip-code";
   var LS_RATE = "oki2027:rate-cache";
   var LS_PAYER = "oki2027:default-payer";
-  var LS_FAV = "oki2027:favorites";
+  var LS_FAV = "oki2027:cat-favorites";
 
   var $ = function (s, el) { return (el || document).querySelector(s); };
   var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
@@ -85,6 +85,7 @@
     (API ? '' : '<div class="note"><b>本機試用模式</b>：config.js 還沒填試算表網址，資料只存在這台裝置。</div>') +
     '<div class="exp-actions">' +
       '<button type="button" class="exp-btn" id="expAddBtn">＋ 新增花費</button>' +
+      '<button type="button" class="exp-btn" id="expVoiceBtn" style="background:var(--water)">🎤 語音記帳</button>' +
       '<button type="button" class="exp-btn small ghost" id="expRefresh">重新整理</button>' +
       '<button type="button" class="exp-btn small ghost" id="expCsv">匯出 CSV</button>' +
       '<button type="button" class="exp-btn small ghost" id="expCopySettle">複製分帳結果</button>' +
@@ -125,9 +126,14 @@
   }).join("");
 
   function renderChips() {
-    els.fCats.innerHTML = CATS.map(function (c) {
+    var catsSorted = CATS.slice().sort(function (a, b) {
+      return (isFav(a) ? 0 : 1) - (isFav(b) ? 0 : 1);
+    });
+    els.fCats.innerHTML = catsSorted.map(function (c) {
       return '<button type="button" class="exp-chip cat" data-cat="' + esc(c) +
-        '" aria-pressed="' + (state.cat === c) + '">' + esc(c) + "</button>";
+        '" aria-pressed="' + (state.cat === c) + '">' + esc(c) +
+        '<span class="cat-star' + (isFav(c) ? ' on' : '') + '" data-catfav="' + esc(c) +
+        '" title="釘選分類">' + (isFav(c) ? '★' : '☆') + "</span></button>";
     }).join("");
     els.fParts.innerHTML = MEMBERS.map(function (m) {
       var on = state.participants.indexOf(m) >= 0;
@@ -136,6 +142,8 @@
     }).join("");
   }
   els.fCats.addEventListener("click", function (e) {
+    var star = e.target.closest("[data-catfav]");
+    if (star) { toggleFav(star.dataset.catfav); renderChips(); return; }
     var b = e.target.closest("[data-cat]"); if (!b) return;
     state.cat = b.dataset.cat; renderChips();
   });
@@ -294,8 +302,6 @@
       els.list.innerHTML = '<div class="exp-empty">還沒有花費紀錄，點「＋ 新增花費」記第一筆吧</div>';
     } else {
       var sorted = state.items.slice().sort(function (a, b) {
-        var fa = isFav(a.id) ? 0 : 1, fb = isFav(b.id) ? 0 : 1;
-        if (fa !== fb) return fa - fb;
         return (b.date + b.createdAt) < (a.date + a.createdAt) ? -1 : 1;
       });
       var html = "", lastDay = "";
@@ -314,8 +320,7 @@
           '<div class="amt"><div>' + sym + fmt(it.amount) + "</div>" +
           (it.currency === "JPY" ? '<div class="twd">≈ NT$' + fmt(toTwd(it)) + "</div>" : "") +
           "</div>" +
-          '<div class="ops"><button type="button" class="star' + (isFav(it.id) ? ' on' : '') +
-          '" data-fav="' + esc(it.id) + '" title="我的最愛">' + (isFav(it.id) ? '★' : '☆') + '</button>' +
+          '<div class="ops">' +
           '<button type="button" data-edit="' + esc(it.id) + '">改</button>' +
           '<button type="button" data-del="' + esc(it.id) + '">刪</button></div></div>';
       });
@@ -393,8 +398,6 @@
   });
 
   els.list.addEventListener("click", function (e) {
-    var fav = e.target.closest("[data-fav]");
-    if (fav) { toggleFav(fav.dataset.fav); render(); return; }
     var ed = e.target.closest("[data-edit]"), del = e.target.closest("[data-del]");
     if (ed) {
       var it = state.items.find(function (x) { return x.id === ed.dataset.edit; });
@@ -444,6 +447,92 @@
     if (navigator.clipboard) {
       navigator.clipboard.writeText(text).then(function () { alert("已複製，可以貼到家人群組了"); });
     } else { prompt("複製這段文字：", text); }
+  });
+
+
+  /* ---------- 語音記帳：瀏覽器內建語音辨識，辨識後填入表單確認，不直接存 ---------- */
+  function chineseNumber(str) {
+    var digits = { "零":0,"一":1,"二":2,"兩":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9 };
+    var units = { "十":10,"百":100,"千":1000,"萬":10000 };
+    var total = 0, section = 0, num = 0, has = false;
+    for (var i = 0; i < str.length; i++) {
+      var ch = str[i];
+      if (ch in digits) { num = digits[ch]; has = true; }
+      else if (ch in units) {
+        var u = units[ch];
+        if (u === 10000) { section = (section + num) * u; total += section; section = 0; }
+        else { section += (num || 1) * u; }
+        num = 0; has = true;
+      }
+    }
+    return has ? total + section + num : 0;
+  }
+  function parseVoice(text) {
+    var t = text.replace(/,/g, "").trim();
+    var currency = /台幣|臺幣|NT\$?|元台/.test(t) ? "TWD" : "JPY";
+    var amount = 0, amountText = "";
+    var m = t.match(/(\d+(?:\.\d+)?)/);
+    if (m) { amount = Number(m[1]); amountText = m[0]; }
+    else {
+      var cm = t.match(/[零一二兩三四五六七八九十百千萬]+/);
+      if (cm) { amount = chineseNumber(cm[0]); amountText = cm[0]; }
+    }
+    var catMap = [
+      ["餐飲", /餐|吃|飯|麵|咖啡|飲料|早餐|午餐|晚餐|拉麵|壽司|燒肉|冰/],
+      ["交通", /車|油|停車|高速|單軌|計程車|巴士|ETC|過路/],
+      ["住宿", /飯店|住宿|旅館|民宿|房費/],
+      ["門票", /門票|票|水族館|入場|參觀/],
+      ["伴手禮", /伴手禮|禮物|送人|土產/],
+      ["購物", /買|購物|藥妝|衣服|鞋|包|超市|便利商店/]
+    ];
+    var cat = "其他";
+    for (var i = 0; i < catMap.length; i++) {
+      if (catMap[i][1].test(t)) { cat = catMap[i][0]; break; }
+    }
+    var payer = null;
+    MEMBERS.forEach(function (name) {
+      if (t.indexOf(name + "付") >= 0 || t.indexOf(name + "刷") >= 0) payer = name;
+    });
+    var title = t
+      .replace(amountText, "")
+      .replace(/日圓|日元|円|台幣|臺幣|NT\$?|塊錢|塊|元/g, "")
+      .replace(/付的|付款|刷卡/g, "");
+    MEMBERS.forEach(function (name) { title = title.replace(name + "付", "").replace(name + "刷", ""); });
+    title = title.replace(/\s+/g, " ").trim();
+    return { title: title || cat, amount: amount, currency: currency, category: cat, payer: payer };
+  }
+  $("#expVoiceBtn").addEventListener("click", function () {
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      alert("這個瀏覽器不支援語音辨識。Android 用 Chrome、iPhone 用 Safari 新版通常可以；不行就用打字的。");
+      return;
+    }
+    var btn = $("#expVoiceBtn");
+    var rec = new SR();
+    rec.lang = "zh-TW";
+    rec.interimResults = false;
+    btn.textContent = "🎤 聆聽中…請說話";
+    btn.classList.add("exp-voice-listening");
+    rec.onresult = function (e) {
+      var text = e.results[0][0].transcript;
+      var v = parseVoice(text);
+      openForm(null);
+      els.fTitle.value = v.title;
+      if (v.amount > 0) els.fAmount.value = v.amount;
+      els.fCurrency.value = v.currency;
+      state.cat = v.category;
+      if (v.payer) els.fPayer.value = v.payer;
+      els.fNote.value = "語音：" + text;
+      renderChips();
+    };
+    rec.onerror = function (e) {
+      alert("語音辨識失敗（" + e.error + "）。確認有允許麥克風權限，再試一次。");
+    };
+    rec.onend = function () {
+      btn.textContent = "🎤 語音記帳";
+      btn.classList.remove("exp-voice-listening");
+    };
+    rec.start();
   });
 
   /* ---------- 記帳浮標 ---------- */
